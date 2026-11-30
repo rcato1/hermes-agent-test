@@ -249,6 +249,33 @@ class TestDomainBlocklist:
     def test_blocked_domains_include_rest_command(self):
         assert "rest_command" in _BLOCKED_DOMAINS
 
+    @pytest.mark.parametrize(
+        "domain,service",
+        [
+            ("x/../shell_command", "turn_on"),
+            ("./shell_command", "turn_on"),
+            ("x/%2e%2e/shell_command", "turn_on"),
+            ("Shell_Command", "turn_on"),
+            ("SHELL_COMMAND", "exec"),
+            ("light", "../shell_command/turn_on"),
+            ("light", "%2e%2e/shell_command/exec"),
+            ("switch", "..%2Fshell_command%2Fturn_on"),
+        ],
+    )
+    def test_path_traversal_and_case_bypass_rejected(self, domain, service):
+        """Blocklist must not be bypassable via URL path tricks or casing.
+
+        aiohttp/yarl normalizes ".." in the request URL, so domain/service
+        values containing slashes or dot-segments previously reached
+        shell_command/hassio/etc. after the exact-string blocklist check.
+        """
+        result = json.loads(_handle_call_service({
+            "domain": domain, "service": service,
+        }))
+        assert "error" in result
+        err = result["error"].lower()
+        assert "blocked" in err or "invalid domain or service" in err
+
 
 # ---------------------------------------------------------------------------
 # Security: entity_id validation

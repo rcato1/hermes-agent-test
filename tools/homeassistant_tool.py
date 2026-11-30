@@ -38,6 +38,12 @@ def _get_config():
 # Regex for valid HA entity_id format (e.g. "light.living_room", "sensor.temperature_1")
 _ENTITY_ID_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 
+# Domain/service path segments must be plain HA identifiers. Without this,
+# values like "x/../shell_command" or "light"+"../shell_command/turn_on" bypass
+# _BLOCKED_DOMAINS because aiohttp/yarl normalizes ".." before the request.
+_DOMAIN_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_SERVICE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
 # Service domains blocked for security -- these allow arbitrary code/command
 # execution on the HA host or enable SSRF attacks on the local network.
 # HA provides zero service-level access control; all safety must be in our layer.
@@ -241,10 +247,17 @@ def _handle_get_state(args: dict, **kw) -> str:
 
 def _handle_call_service(args: dict, **kw) -> str:
     """Handler for ha_call_service tool."""
-    domain = args.get("domain", "")
-    service = args.get("service", "")
+    # Normalize before validation so mixed-case blocked domains still match.
+    domain = str(args.get("domain", "") or "").strip().lower()
+    service = str(args.get("service", "") or "").strip().lower()
     if not domain or not service:
         return tool_error("Missing required parameters: domain and service")
+
+    if not _DOMAIN_RE.match(domain) or not _SERVICE_RE.match(service):
+        return tool_error(
+            f"Invalid domain or service format: {domain}.{service}. "
+            "Use plain Home Assistant identifiers (e.g. light.turn_on)."
+        )
 
     if domain in _BLOCKED_DOMAINS:
         return json.dumps({
